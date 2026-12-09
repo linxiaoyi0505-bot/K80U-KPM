@@ -113,6 +113,11 @@ runs:
           sed -i 's/->ss\./->policy./g' /tmp/ksu_engine.c
           sed -i 's/\.ss\./.policy./g' /tmp/ksu_engine.c
           sed -i 's/state->policy->policydb->/state->policy->policydb./g' /tmp/ksu_engine.c
+          sed -i '/^#endif \/\* CONFIG_KSU \*\/$/d' /tmp/ksu_engine.c
+          sed -i '/^#endif$/d' /tmp/ksu_engine.c
+          sed -i 's/->policy->policydb->policy_rwlock/->policy->lock/g' /tmp/ksu_engine.c
+          sed -i 's/->policy_rwlock/->lock/g' /tmp/ksu_engine.c
+          sed -i 's/read_lock(&state->policy->policydb.lock)/read_lock(\&state->policy->lock)/g' /tmp/ksu_engine.c
           printf '\n#ifdef CONFIG_KSU\n/* KSU clean policy engine (A226B V29, 6.6-adapted) */\n' > /tmp/engine_wrapped.c
           cat /tmp/ksu_engine.c >> /tmp/engine_wrapped.c
           printf '#endif /* CONFIG_KSU */\n' >> /tmp/engine_wrapped.c
