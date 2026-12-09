@@ -65,6 +65,15 @@ runs:
         BASE="https://raw.githubusercontent.com/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/${A226B_REF}"
         SS="${KSRC}/common/security/selinux"
 
+        # engine block includes "../ksu_selinux_hide.h" -> security/selinux/ksu_selinux_hide.h
+        if [ ! -f "${SS}/ksu_selinux_hide.h" ]; then
+          for i in 1 2 3 4 5; do
+            gh api "repos/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/contents/security/selinux/ksu_selinux_hide.h?ref=${A226B_REF}" --jq .content | base64 -d > "${SS}/ksu_selinux_hide.h" && break
+            echo "retry $i ksu_selinux_hide.h"; sleep 5
+          done
+          [ -s "${SS}/ksu_selinux_hide.h" ] || { echo "::error::ksu_selinux_hide.h fetch failed"; exit 1; }
+        fi
+
         # services.c: append the KSU clean-policy engine block if not present
         if ! grep -q 'ksu_selinux_hide_capture_clean_policy' "${SS}/ss/services.c"; then
           echo "extracting clean-policy engine from A226B services.c"
