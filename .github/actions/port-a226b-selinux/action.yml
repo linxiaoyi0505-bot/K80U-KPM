@@ -104,6 +104,15 @@ runs:
           sed -i 's/state->ss[.]/state->policy->policydb./g' /tmp/ksu_engine.c
           sed -i 's/context_add_hash([^)]*)/(void)0/g' /tmp/ksu_engine.c
           sed -i 's/->hash/->hash_unused/g' /tmp/ksu_engine.c
+          sed -i 's/\.hash = 0;/ = 0; 6.6_no_ctx_hash/g' /tmp/ksu_engine.c
+          sed -i 's/!ctx\.hash/1/g' /tmp/ksu_engine.c
+          sed -i 's/if (!ctx.hash) {/if (0) {/g' /tmp/ksu_engine.c
+          sed -i 's/rc = context_add_hash([^;]*);/rc = 0; 6.6_no_ctx_hash;/g' /tmp/ksu_engine.c
+          sed -i 's/->ss->/->policy->/g' /tmp/ksu_engine.c
+          sed -i 's/\.ss->/.policy->/g' /tmp/ksu_engine.c
+          sed -i 's/->ss\./->policy./g' /tmp/ksu_engine.c
+          sed -i 's/\.ss\./.policy./g' /tmp/ksu_engine.c
+          sed -i 's/state->policy->policydb->/state->policy->policydb./g' /tmp/ksu_engine.c
           printf '\n#ifdef CONFIG_KSU\n/* KSU clean policy engine (A226B V29, 6.6-adapted) */\n' > /tmp/engine_wrapped.c
           cat /tmp/ksu_engine.c >> /tmp/engine_wrapped.c
           printf '#endif /* CONFIG_KSU */\n' >> /tmp/engine_wrapped.c
