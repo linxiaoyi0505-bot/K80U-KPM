@@ -73,10 +73,7 @@ runs:
           sed -n "${TAIL_START},\$p" /tmp/a226b_services.c > /tmp/ksu_engine.c
           wc -l /tmp/ksu_engine.c
           # Remove duplicate statics already in our services.c and append
-          cat >> "${SS}/ss/services.c" <<'HEADER'
-
-/* ==== KSU clean policy engine (ported from A226B V29) ==== */
-HEADER
+          printf '\n/* ==== KSU clean policy engine (ported from A226B V29) ==== */\n' >> "${SS}/ss/services.c"
           cat /tmp/ksu_engine.c >> "${SS}/ss/services.c"
           echo "engine appended"
         fi
