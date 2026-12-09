@@ -232,12 +232,6 @@ jobs:
           flavor: ${{ inputs.root_flavor }}
           commit: ${{ inputs.root_commit }}
 
-      - name: Port A226B V29 clean-policydb selinux_hide
-        if: inputs.root_flavor == 'sukisu-ultra'
-        uses: ./.github/actions/port-a226b-selinux
-        with:
-          kernel_dir: ${{ github.workspace }}/kernel
-
       - name: Fix selinux_state compat probe
         # security.h still declares struct selinux_state on 6.4+, but
         # avc_has_perm() dropped the argument. selinux_hide.c guards its own
@@ -378,6 +372,12 @@ jobs:
           os_patch_level: ${{ inputs.os_patch_level }}
           sublevel: ${{ steps.extract.outputs.sublevel }}
           root_flavor: ${{ inputs.root_flavor }}
+
+      - name: Port A226B V29 clean-policydb selinux_hide
+        if: inputs.root_flavor == 'sukisu-ultra'
+        uses: ./.github/actions/port-a226b-selinux
+        with:
+          kernel_dir: ${{ github.workspace }}/kernel
 
       - name: Baseband Guard
         if: (contains(inputs.feature_set, 'BBG') || inputs.feature_set == 'All')
