@@ -98,9 +98,17 @@ runs:
           sed -n "${TAIL_START},\$p" /tmp/a226b_services.c > /tmp/ksu_engine.c
           wc -l /tmp/ksu_engine.c
           # Remove duplicate statics already in our services.c and append
-          printf '\n/* ==== KSU clean policy engine (ported from A226B V29) ==== */\n' >> "${SS}/ss/services.c"
-          cat /tmp/ksu_engine.c >> "${SS}/ss/services.c"
-          echo "engine appended"
+          # 6.6 API adaptation then append
+          sed -i 's/security_policydb_len(&selinux_state)/0/g' /tmp/ksu_engine.c
+          sed -i 's/selinux_state[.]ss[.]/state->policy->policydb./g' /tmp/ksu_engine.c
+          sed -i 's/state->ss[.]/state->policy->policydb./g' /tmp/ksu_engine.c
+          sed -i 's/context_add_hash([^)]*)/(void)0/g' /tmp/ksu_engine.c
+          sed -i 's/->hash/->hash_unused/g' /tmp/ksu_engine.c
+          printf '\n#ifdef CONFIG_KSU\n/* KSU clean policy engine (A226B V29, 6.6-adapted) */\n' > /tmp/engine_wrapped.c
+          cat /tmp/ksu_engine.c >> /tmp/engine_wrapped.c
+          printf '#endif /* CONFIG_KSU */\n' >> /tmp/engine_wrapped.c
+          cat /tmp/engine_wrapped.c >> "${SS}/ss/services.c"
+          echo "engine appended with 6.6 adaptations"
         fi
 
         # selinuxfs.c: A226B modified it for clean engine hooks; patch via diff markers
