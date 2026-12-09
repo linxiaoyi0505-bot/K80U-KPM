@@ -99,25 +99,22 @@ runs:
           wc -l /tmp/ksu_engine.c
           # Remove duplicate statics already in our services.c and append
           # 6.6 API adaptation then append
+          # --- precise 6.6 adaptation (engine region only) ---
+          sed -i 's/rc = context_add_hash([^;]*);/\/\* no ctx hash on 6.6 *\//g' /tmp/ksu_engine.c
+          sed -i 's/if (!ctx.hash) {/if (0) {\/\* 6.6 no hash *\//g' /tmp/ksu_engine.c
+          sed -i 's/usercon.hash = 0;/\/\* 6.6 *\//g' /tmp/ksu_engine.c
+          # state->ss-> / selinux_state.ss->  =>  ->policy->  (then members)
+          sed -i 's/selinux_state\.ss->/selinux_state.policy->/g' /tmp/ksu_engine.c
+          sed -i 's/state->ss->/state->policy->/g' /tmp/ksu_engine.c
+          # members: policydb & sidtab now under ->policy directly; rwlock -> RCU
+          sed -i 's/->policy->policydb/->policy->policydb/g' /tmp/ksu_engine.c
+          sed -i 's/read_lock(&selinux_state.policy->policy_rwlock)/rcu_read_lock()/g' /tmp/ksu_engine.c
+          sed -i 's/read_unlock(&selinux_state.policy->policy_rwlock)/rcu_read_unlock()/g' /tmp/ksu_engine.c
+          sed -i 's/->policy_rwlock//g' /tmp/ksu_engine.c
+          sed -i 's/->policy->lock/->policy->loadlock/g' /tmp/ksu_engine.c
+          # policydb members under policy:  &selinux_state.policy->policydb -> &selinux_state.policy->policydb (already direct)
           sed -i 's/security_policydb_len(&selinux_state)/0/g' /tmp/ksu_engine.c
-          sed -i 's/selinux_state[.]ss[.]/state->policy->policydb./g' /tmp/ksu_engine.c
-          sed -i 's/state->ss[.]/state->policy->policydb./g' /tmp/ksu_engine.c
-          sed -i 's/context_add_hash([^)]*)/(void)0/g' /tmp/ksu_engine.c
-          sed -i 's/->hash/->hash_unused/g' /tmp/ksu_engine.c
-          sed -i 's/\.hash = 0;/ = 0; 6.6_no_ctx_hash/g' /tmp/ksu_engine.c
-          sed -i 's/!ctx\.hash/1/g' /tmp/ksu_engine.c
-          sed -i 's/if (!ctx.hash) {/if (0) {/g' /tmp/ksu_engine.c
-          sed -i 's/rc = context_add_hash([^;]*);/rc = 0; 6.6_no_ctx_hash;/g' /tmp/ksu_engine.c
-          sed -i 's/->ss->/->policy->/g' /tmp/ksu_engine.c
-          sed -i 's/\.ss->/.policy->/g' /tmp/ksu_engine.c
-          sed -i 's/->ss\./->policy./g' /tmp/ksu_engine.c
-          sed -i 's/\.ss\./.policy./g' /tmp/ksu_engine.c
-          sed -i 's/state->policy->policydb->/state->policy->policydb./g' /tmp/ksu_engine.c
-          sed -i '/^#endif \/\* CONFIG_KSU \*\/$/d' /tmp/ksu_engine.c
-          sed -i '/^#endif$/d' /tmp/ksu_engine.c
-          sed -i 's/->policy->policydb->policy_rwlock/->policy->lock/g' /tmp/ksu_engine.c
-          sed -i 's/->policy_rwlock/->lock/g' /tmp/ksu_engine.c
-          sed -i 's/read_lock(&state->policy->policydb.lock)/read_lock(\&state->policy->lock)/g' /tmp/ksu_engine.c
+          sed -i '/^#endif/d' /tmp/ksu_engine.c
           printf '\n#ifdef CONFIG_KSU\n/* KSU clean policy engine (A226B V29, 6.6-adapted) */\n' > /tmp/engine_wrapped.c
           cat /tmp/ksu_engine.c >> /tmp/engine_wrapped.c
           printf '#endif /* CONFIG_KSU */\n' >> /tmp/engine_wrapped.c
