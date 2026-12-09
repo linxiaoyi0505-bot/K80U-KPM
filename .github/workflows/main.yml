@@ -114,6 +114,10 @@ on:
         description: "Performance"
         type: boolean
         default: false
+      use_tuning_defaults:
+        description: "TCP 默认拥塞控制 = bbr，ZRAM 默认算法 = lz4"
+        type: boolean
+        default: false
       use_misc:
         description: 'Misc baseline: OVERLAY_FS, TMPFS_XATTR/POSIX_ACL, KALLSYMS_ALL'
         type: boolean
@@ -256,11 +260,11 @@ jobs:
           # 14-6.1) fs patches reference `fake_state` and will fail to link with
           # latest BakaSU; 6.6/6.12/6.18 are unaffected. Watch those 5 families.
           PIN_BAKASU="7b65bde0710b5e7c6f755545cb15a4abd417f3a8"
-          # SukiSU-Ultra: builtin tip (4bec532d, 2026-11-16); defines fake_state
+          # SukiSU-Ultra: builtin tip (844782f, 2026-11-28); upstream renamed builtin-new -> builtin
           # itself and calls the susfs_def.h no_su API -> OK on tips. Note the
           # repo's default branch (main, b8bd4b6c) is used only for SUSFS-off
           # builds, which resolve it at run time rather than from this pin.
-          PIN_SUKISU_ULTRA="4bec532dd447e2852aa8932afa768255350c103a"
+          PIN_SUKISU_ULTRA="ff3502b14d701d4151d8d77caa8360ceca1a1967"
           # FinaSU: susfs-integrated fork of the tiann restructure; pin tracks
           # the susfs4ksu v2.3 ABI era its supercall dispatch is written against.
           # master tip 06d71e8a (2026-11-16).
@@ -311,7 +315,14 @@ jobs:
             [susfs_commit_android13_5_15]="c1d1da42b74771944207ec45aaceff9c57e84985"
             [susfs_commit_android14_5_15]="a293ab199ff84b7482d57ece06b4199411cd5c01"
             [susfs_commit_android14_6_1]="f76b81f2a6bf98e4029cc0c823c054edbec29803"
-            [susfs_commit_android15_6_6]="f98f08223bbf469cc0a1542166383d253557fc32"
+                        # 2026-12-01: f98f082 -> 27dd26e1 (gki-android15-6.6)
+            #   b41077f9 kernel: sus_path: Fix wrong logic for isolated process
+            #   27dd26e1 KernelSU: Sync with upstream
+                        # 2026-12-04: 27dd26e1 -> 4f030429 (3 commits)
+            #   76117ca5 selinux_hide: store and compare type_value in SUS_TY
+            #   e6602e4a KernelSU: Sync with upstream
+            #   4f030429 selinux_hide: optimize susfs_av_rule_hash()
+            [susfs_commit_android15_6_6]="cb89482cbbb7c491983bc55a705ee1cfcdb9d531"
             [susfs_commit_android16_6_12]="9b0b13f069673b9b07b713a5c66977de4d62b175"
           )
 
@@ -360,12 +371,12 @@ jobs:
           if [ "$SCHED_SUSFS" = "true" ]; then
             KERNELSU_COMMIT="$(pick "$PIN_KERNELSU" https://github.com/tiann/KernelSU.git refs/heads/main)"
             BAKASU_COMMIT="$(pick "$PIN_BAKASU" https://github.com/Baka-SU/BakaSU.git refs/heads/main)"
-            SUKISU_ULTRA_COMMIT="$(pick "$PIN_SUKISU_ULTRA" https://github.com/SukiSU-Ultra/SukiSU-Ultra.git refs/heads/builtin)"
+            SUKISU_ULTRA_COMMIT="$(pick "$PIN_SUKISU_ULTRA" https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git refs/heads/builtin)"
             FINASU_COMMIT="$(pick "$PIN_FINASU" https://github.com/LyraVoid/FinaSU.git refs/heads/master)"
           else
             KERNELSU_COMMIT="$(resolve_sha https://github.com/tiann/KernelSU.git refs/heads/main)"
             BAKASU_COMMIT="$(resolve_sha https://github.com/Baka-SU/BakaSU.git refs/heads/main)"
-            SUKISU_ULTRA_COMMIT="$(resolve_sha https://github.com/SukiSU-Ultra/SukiSU-Ultra.git refs/heads/main)"
+            SUKISU_ULTRA_COMMIT="$(resolve_sha https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git refs/heads/main)"
             FINASU_COMMIT="$(resolve_sha https://github.com/LyraVoid/FinaSU.git refs/heads/master)"
           fi
           emit ksu_commit "$KERNELSU_COMMIT"
@@ -586,53 +597,6 @@ jobs:
           [ "$(git -C sources/nomount rev-parse HEAD)" = "${{ steps.resolve.outputs.nomount_commit }}" ] || \
             { echo "NoMount clone HEAD mismatch" >&2; exit 1; }
 
-  list-manager-apks:
-    needs: resolve-sources
-    if: "github.event_name == 'workflow_dispatch' && !inputs.test_release_notes && needs.resolve-sources.outputs.manager_list != ''"
-    runs-on: ubuntu-latest
-    outputs:
-      apk_list: ${{ steps.scan.outputs.apk_list }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Download and scan all manager APKs
-        id: scan
-        uses: ./.github/actions/list-manager-apks
-        with:
-          manager_list: ${{ needs.resolve-sources.outputs.manager_list }}
-
-      - name: Upload all manager APKs as one cross-blob
-        uses: actions/upload-artifact@v7
-        with:
-          name: manager-apks
-          path: manager_apks/
-          if-no-files-found: warn
-
-  publish-manager-artifacts:
-    needs: list-manager-apks
-    if: "github.event_name == 'workflow_dispatch' && !inputs.test_release_notes && needs.list-manager-apks.outputs.apk_list != '[]'"
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        item: ${{ fromJson(needs.list-manager-apks.outputs.apk_list) }}
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Download manager cross-blob
-        uses: actions/download-artifact@v7
-        with:
-          name: manager-apks
-          path: manager_apks
-          merge-multiple: true
-
-      - name: Upload ${{ matrix.item.apk }} as its own artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: ${{ matrix.item.apk }}
-          path: manager_apks/${{ matrix.item.apk }}
-          if-no-files-found: error
-
   build-nomount-module:
     needs: resolve-sources
     # Scheduled (nightly) runs carry NO inputs at all - inputs.use_nomount is
@@ -705,6 +669,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android12-5.10.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android12_5_10_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android12_5_10_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android12_5_10) }}
@@ -735,6 +700,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android13-5.10.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android13_5_10_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android13_5_10_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android13_5_10) }}
@@ -765,6 +731,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android13-5.15.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android13_5_15_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android13_5_15_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android13_5_15) }}
@@ -795,6 +762,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android14-5.15.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android14_5_15_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android14_5_15_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android14_5_15) }}
@@ -825,6 +793,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android14-6.1.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android14_6_1_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android14_6_1_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android14_6_1) }}
@@ -855,6 +824,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android15-6.6.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android15_6_6_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android15_6_6_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android15_6_6) }}
@@ -885,6 +855,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android16-6.12.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       susfs_commit: ${{ matrix.root.root_flavor == 'bakasu' && needs.resolve-sources.outputs.susfs_commit_android16_6_12_bakasu || (matrix.root.root_flavor == 'sukisu-ultra' && needs.resolve-sources.outputs.susfs_commit_android16_6_12_sukisu_ultra || needs.resolve-sources.outputs.susfs_commit_android16_6_12) }}
@@ -915,6 +886,7 @@ jobs:
         root: ${{ fromJson(needs.resolve-sources.outputs.root_matrix) }}
     uses: ./.github/workflows/prepare.yml
     with:
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults || false }}
       config_file: .github/config/android17-6.18.json
       feature_set: ${{ needs.resolve-sources.outputs.feature_set }}
       # simonpunk/susfs4ksu has no gki-android17-6.18 branch (19 branches, newest
@@ -1427,7 +1399,6 @@ jobs:
       - build-android16-6-12
       - build-android17-6-18
       - build-nomount-module
-      - publish-manager-artifacts
       - notes-preview
 
     env:

@@ -71,6 +71,10 @@ on:
         required: false
         type: boolean
         default: false
+      use_tuning_defaults:
+        required: false
+        type: boolean
+        default: false
       page_size:
         description: "ARM64 page size: 4k (default) or 16k (Kleaf --page_size)"
         required: false
@@ -169,6 +173,14 @@ jobs:
 
       - name: Initialize Config Fragment
         uses: ./.github/actions/initialize-config-fragment
+      - name: Enable KPM for SukiSU-Ultra
+        if: inputs.root_flavor == 'sukisu-ultra'
+        shell: bash
+        working-directory: ${{ github.workspace }}/kernel/common
+        run: |
+          python3 "${{ github.workspace }}/.github/scripts/append_fragment.py" \
+            "${{ github.workspace }}/.github/fragments/enable-kpm-for-sukisu-ultra.fragment" \
+            --dest wild_defconfig.fragment --label enable-kpm-for-sukisu-ultra
       - name: Spoof /proc/config.gz With Stock Config
         uses: ./.github/actions/stock-config
         with:
@@ -219,6 +231,80 @@ jobs:
         with:
           flavor: ${{ inputs.root_flavor }}
           commit: ${{ inputs.root_commit }}
+
+      - name: Fix selinux_state compat probe
+        # security.h still declares struct selinux_state on 6.4+, but
+        # avc_has_perm() dropped the argument. selinux_hide.c guards its own
+        # uses by version; supercall/perm.c does not, so narrow the probe or
+        # init.o fails with "expected 5, have 6".
+        if: inputs.root_flavor == 'sukisu-ultra'
+        shell: bash
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          python3 "${{ github.workspace }}/.github/scripts/ksu_fix_selinux_state_probe.py" --src SukiSU-Ultra
+          grep -q "avc_has_perm() lost its struct selinux_state" \
+            SukiSU-Ultra/kernel/kbuild-config/compat.mk
+      - name: Hide the built-in module from sysfs
+        # block_modules is registered with perm 0440, and a non-zero perm makes
+        # the kernel create /sys/module/kernelsu for this built-in module - a
+        # root fingerprint that path hiding cannot cover.
+        if: inputs.root_flavor == 'sukisu-ultra'
+        shell: bash
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          python3 "${{ github.workspace }}/.github/scripts/ksu_hide_block_modules_param.py" --src SukiSU-Ultra
+          grep -q "module_param_cb(block_modules, &block_modules_param_ops, NULL, 0);" \
+            SukiSU-Ultra/kernel/feature/module_blacklist.c
+
+      - name: Apply network/zram defaults
+        # Optional variant: bbr as the default congestion control and lz4 as the
+        # default zram compressor. TCP is a plain string symbol, so a defconfig
+        # fragment is enough. ZRAM_DEF_COMP is a *choice*, and Kleaf drops choice
+        # members while validating the defconfig, so flip the Kconfig default
+        # instead - that survives regardless of the fragment merge order.
+        if: inputs.root_flavor == 'sukisu-ultra' && inputs.use_tuning_defaults
+        shell: bash
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          python3 "${{ github.workspace }}/.github/scripts/append_fragment.py" \
+            "${{ github.workspace }}/.github/fragments/tuning-defaults.fragment" \
+            --dest wild_defconfig.fragment --label tuning-defaults
+
+          ZRAM_KC="common/drivers/block/zram/Kconfig"
+          if [ ! -f "$ZRAM_KC" ]; then
+            echo "::error title=tuning::missing $ZRAM_KC"; exit 1
+          fi
+          sed -i -E 's/^([[:space:]]*)default ZRAM_DEF_COMP_LZORLE$/\1default ZRAM_DEF_COMP_LZ4/' "$ZRAM_KC"
+          if ! grep -qE '^[[:space:]]*default ZRAM_DEF_COMP_LZ4$' "$ZRAM_KC"; then
+            echo "::error title=tuning::zram default not switched to lz4"; exit 1
+          fi
+          echo "zram Kconfig default -> LZ4"
+
+      - name: Align gki_defconfig with KPM selects
+        # KPM now selects KALLSYMS/KALLSYMS_ALL; a selected symbol is dropped by
+        # savedefconfig, so the stock gki_defconfig line makes Kleaf's check fail.
+        # Must run after the root checkout (Kconfig lives there) and before build.
+        if: inputs.root_flavor == 'sukisu-ultra'
+        shell: bash
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          KC="SukiSU-Ultra/kernel/Kconfig"
+          DEF="common/arch/arm64/configs/gki_defconfig"
+          if [ ! -f "$KC" ] || [ ! -f "$DEF" ]; then
+            echo "::error title=defconfig::missing $KC or $DEF"; exit 1
+          fi
+          if grep -q 'select KALLSYMS_ALL' "$KC"; then
+            sed -i '/^CONFIG_KALLSYMS_ALL=y$/d' "$DEF"
+          fi
+          if grep -q '^CONFIG_KALLSYMS_ALL=y$' "$DEF"; then
+            echo "::error title=defconfig::CONFIG_KALLSYMS_ALL still present"; exit 1
+          fi
+          echo "gki_defconfig aligned: KALLSYMS_ALL now comes from KPM's select"
+
 
       - name: Mark No Root build metadata
         if: inputs.root_flavor == 'none'
@@ -290,6 +376,18 @@ jobs:
       - name: Baseband Guard
         if: (contains(inputs.feature_set, 'BBG') || inputs.feature_set == 'All')
         uses: ./.github/actions/bbg
+
+      - name: BBG retry su/ksu sid resolution
+        if: contains(inputs.feature_set, 'BBG') || inputs.feature_set == 'All'
+        shell: bash
+        working-directory: ${{ github.workspace }}/kernel
+        run: |
+          set -euo pipefail
+          F="common/security/baseband-guard/tracing/tracing.c"
+          if [ ! -f "$F" ]; then echo "ERROR: $F not found" >&2; exit 1; fi
+          sed -i -E 's/(su_sid|magisk_sid|ksu_sid) = -EINVAL;/\1 = -1;/' "$F"
+          echo "--- sid init after patch ---"
+          grep -nE '(su_sid|magisk_sid|ksu_sid) = -1;' "$F"
 
       - name: Setup Networking
         if: contains(inputs.feature_set, 'NET') || inputs.feature_set == 'All'
@@ -460,6 +558,94 @@ jobs:
         with:
           version: ${{ inputs.version }}
           date: ${{ inputs.os_patch_level }}
+
+      - name: Inject KernelPatch for KPM
+        # SukiSU's KPM is only a bridge: the loader itself lives in KernelPatch
+        # (kpimg), reached through the __arm64_sys_truncate supercall. A build
+        # with CONFIG_KPM=y but no kpimg reports NOT_SUPPORTED at runtime, so
+        # embed kpimg into the Image before AnyKernel3 is uploaded.
+        if: inputs.root_flavor == 'sukisu-ultra'
+        shell: bash
+        env:
+          # kpm-ci is a *rolling* tag: KernelPatch rebuilds and overwrites its
+          # assets in place (observed #30 -> #75), so a bounded hash here turns
+          # every upstream rebuild into a red build. Verify what is stable
+          # instead: both files must be ARM64 ELF, the release's own SHA256SUMS
+          # must validate the .ko set, and the real hashes go into the report.
+          # Fill KP*_SHA256 to enforce an exact binary for a given release.
+          KP_VERSION: 'kpm-ci (rolling)'
+          KP_SRC: 'https://git.zako.shirkneko.top:20004/shirkneko/SukiSU_KernelPatch_patch/releases/download/kpm-ci'
+          KPIMG_SHA256: ''
+          KPTOOLS_SHA256: ''
+          KP_SUPERKEY: ${{ secrets.KP_SUPERKEY || 'K80pro-Nova-KPM-2026-8f3a91c4d5e6b7a2' }}
+        run: |
+          set -euo pipefail
+          IMG="${{ github.workspace }}/AnyKernel3/Image"
+          [ -f "$IMG" ] || { echo "::error title=kernelpatch::Image not found at $IMG"; exit 1; }
+          TMP="$(mktemp -d)"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$TMP/kpimg" "$KP_SRC/kpimg"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$TMP/kptools" "$KP_SRC/kptools-linux"
+          curl -fsSL --retry 5 --retry-delay 5 -o "$TMP/SHA256SUMS" "$KP_SRC/SHA256SUMS" || true
+
+          magic() { head -c4 "$1" | od -An -tx1 | tr -d '[:space:]'; }
+          # kpimg is KernelPatch's own container ("KP1xxx"), not ELF; kptools is ELF.
+          case "$(magic "$TMP/kpimg")" in
+            4b5031*) ;;
+            *) echo "::error title=kernelpatch::kpimg is not a KernelPatch image"; exit 1 ;;
+          esac
+          [ "$(magic "$TMP/kptools")" = "7f454c46" ] || {
+            echo "::error title=kernelpatch::kptools is not an ELF binary"; exit 1; }
+
+          img_sha="$(sha256sum "$TMP/kpimg" | awk '{print $1}')"
+          tools_sha="$(sha256sum "$TMP/kptools" | awk '{print $1}')"
+          echo "kpimg   sha256: $img_sha"
+          echo "kptools sha256: $tools_sha"
+
+          # Optional hard pin — leave empty to accept a rebuilt release.
+          if [ -n "$KPIMG_SHA256" ] && [ "$img_sha" != "$KPIMG_SHA256" ]; then
+            echo "::error title=kernelpatch::kpimg hash mismatch (pinned $KPIMG_SHA256)"; exit 1
+          fi
+          if [ -n "$KPTOOLS_SHA256" ] && [ "$tools_sha" != "$KPTOOLS_SHA256" ]; then
+            echo "::error title=kernelpatch::kptools hash mismatch (pinned $KPTOOLS_SHA256)"; exit 1
+          fi
+
+          # Validate whatever the release manifest covers and we actually have.
+          # Plain -c --ignore-missing exits non-zero when nothing matches, which
+          # is the normal case here (kpimg/kptools are not listed), so walk the
+          # manifest ourselves.
+          if [ -s "$TMP/SHA256SUMS" ]; then
+            checked=0
+            while read -r want name; do
+              [ -n "${name:-}" ] || continue
+              [ -f "$TMP/$name" ] || continue
+              echo "$want  $TMP/$name" | sha256sum -c - >/dev/null || {
+                echo "::error title=kernelpatch::mismatch for $name"; exit 1; }
+              checked=$((checked + 1))
+            done < "$TMP/SHA256SUMS"
+            echo "manifest: $checked file(s) verified"
+          else
+            echo "::warning title=kernelpatch::SHA256SUMS missing from the release"
+          fi
+          chmod +x "$TMP/kptools"
+          before=$(stat -c%s "$IMG")
+          "$TMP/kptools" -p -i "$IMG" -k "$TMP/kpimg" -s "$KP_SUPERKEY" -o "$IMG.kp"
+          mv -f "$IMG.kp" "$IMG"
+          after=$(stat -c%s "$IMG")
+          echo "Image: $before -> $after bytes"
+          # kptools >= kpm-ci prints the superkey in -l; keep it out of public logs.
+          "$TMP/kptools" -l -i "$IMG" \
+            | sed -E 's/^(superkey|root_superkey)=.*/\1=<redacted>/' \
+            | tee "$TMP/info.txt"
+          grep -q '^patched=true' "$TMP/info.txt" || { echo "::error title=kernelpatch::patch did not stick"; exit 1; }
+          mkdir -p "${{ github.workspace }}/build-reports"
+          {
+            echo "KernelPatch (KPM) injection"
+            echo "kp_version: $KP_VERSION"
+            echo "kpimg_sha256: $img_sha"
+            echo "kptools_sha256: $tools_sha"
+            echo "image_bytes: $before -> $after"
+            cat "$TMP/info.txt"
+          } > "${{ github.workspace }}/build-reports/kernelpatch.txt"
 
       - name: Extract the built .config
         if: always()

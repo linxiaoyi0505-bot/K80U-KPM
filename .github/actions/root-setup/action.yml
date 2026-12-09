@@ -36,7 +36,7 @@ runs:
             manager="BakaSU Manager"
             ;;
           sukisu-ultra)
-            repo="https://github.com/SukiSU-Ultra/SukiSU-Ultra.git"
+            repo="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
             directory="SukiSU-Ultra"
             manager="SukiSU-Ultra Manager"
             ;;
@@ -86,8 +86,9 @@ runs:
           exit 1
         fi
 
-        git clone --no-checkout "$repo" "$directory"
-        git -C "$directory" fetch --depth=1 origin "$expected_commit"
+        # Blobless clone keeps every commit and tree, so KSU_VERSION is exact,
+        # while skipping the blob transfer that keeps timing out on this host.
+        git clone --filter=blob:none --no-checkout "$repo" "$directory"
         git -C "$directory" checkout --detach "$expected_commit"
         actual_commit="$(git -C "$directory" rev-parse HEAD)"
         if [ "$actual_commit" != "$expected_commit" ]; then

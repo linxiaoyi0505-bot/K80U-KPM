@@ -81,6 +81,11 @@ on:
         required: false
         type: string
         default: ""
+      use_tuning_defaults:
+        description: "Apply the optional bbr/lz4 defaults"
+        required: false
+        type: boolean
+        default: false
       page_size:
         description: "ARM64 page size: 4k (default) or 16k"
         required: false
@@ -342,5 +347,6 @@ jobs:
       keep_kmi: ${{ inputs.keep_kmi }}
       allow_version_mismatch: ${{ inputs.allow_version_mismatch }}
       page_size: ${{ inputs.page_size }}
+      use_tuning_defaults: ${{ inputs.use_tuning_defaults }}
       stock_config_artifact: stock-configs-${{ needs.generate-matrix.outputs.version_slug }}
     secrets: inherit

@@ -1,0 +1,7 @@
+# 由 workflow 输入 use_tuning_defaults 控制（见 build.yml 的 Apply network/zram defaults）
+# TCP 默认拥塞控制：cubic -> bbr
+CONFIG_DEFAULT_TCP_CONG="bbr"
+# ZRAM 默认压缩算法：lzo-rle -> lz4
+# ZRAM_DEF_COMP 是 choice 符号，必须显式关掉旧值，否则 olddefconfig 会保留先出现的那一项
+# CONFIG_ZRAM_DEF_COMP_LZORLE is not set
+CONFIG_ZRAM_DEF_COMP_LZ4=y
