@@ -26,14 +26,21 @@ runs:
         # Overlay feature/selinux_hide* onto the SukiSU tree
         for f in selinux_hide.c selinux_hide.h selinux_hide_arm64.c selinux_hide_susfs.c; do
           echo "overlay $f"
-          curl -fsSL --retry 5 --retry-delay 5 -o "${KSU_DIR}/kernel/feature/${f}" "${BASE}/KernelSU/kernel/feature/${f}"
+          for i in 1 2 3 4 5; do
+            gh api "repos/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/contents/KernelSU/kernel/feature/${f}?ref=${A226B_REF}" --jq .content | base64 -d > "${KSU_DIR}/kernel/feature/${f}" && break
+            echo "retry $i for $f"; sleep 5
+          done
           [ -s "${KSU_DIR}/kernel/feature/${f}" ] || { echo "::error::overlay failed for $f"; exit 1; }
         done
         # selinux/ helper tree
         mkdir -p "${KSU_DIR}/kernel/selinux"
         for f in rules.c selinux.c selinux.h sepolicy.c sepolicy.h; do
           echo "overlay selinux/$f"
-          curl -fsSL --retry 5 --retry-delay 5 -o "${KSU_DIR}/kernel/selinux/${f}" "${BASE}/KernelSU/kernel/selinux/${f}"
+          for i in 1 2 3 4 5; do
+            gh api "repos/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/contents/KernelSU/kernel/selinux/${f}?ref=${A226B_REF}" --jq .content | base64 -d > "${KSU_DIR}/kernel/selinux/${f}" && break
+            echo "retry $i for selinux/$f"; sleep 5
+          done
+          [ -s "${KSU_DIR}/kernel/selinux/${f}" ] || { echo "::error::overlay selinux/$f failed"; exit 1; }
         done
         # uapi
         curl -fsSL --retry 5 --retry-delay 5 -o "${KSU_DIR}/kernel/include/uapi/selinux.h" "${BASE}/KernelSU/kernel/include/uapi/selinux.h" || true
@@ -57,7 +64,11 @@ runs:
         if ! grep -q 'ksu_selinux_hide_capture_clean_policy' "${SS}/ss/services.c"; then
           echo "extracting clean-policy engine from A226B services.c"
           # Pull the KSU block (from the KSU marker to EOF) and required headers
-          curl -fsSL --retry 5 -o /tmp/a226b_services.c "${BASE}/security/selinux/ss/services.c"
+          for i in 1 2 3 4 5; do
+            gh api "repos/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/contents/security/selinux/ss/services.c?ref=${A226B_REF}" --jq .content | base64 -d > /tmp/a226b_services.c && break
+            echo "retry $i services.c"; sleep 5
+          done
+          [ -s /tmp/a226b_services.c ] || { echo "::error::services.c fetch failed"; exit 1; }
           # Find where the KSU section begins
           KSU_LINE=$(grep -n 'KSU clean policy' /tmp/a226b_services.c | head -1 | cut -d: -f1 || true)
           if [ -z "${KSU_LINE}" ]; then
@@ -81,7 +92,10 @@ runs:
         # selinuxfs.c: A226B modified it for clean engine hooks; patch via diff markers
         if ! grep -q 'ksu_selinux' "${SS}/selinuxfs.c" 2>/dev/null; then
           echo "selinuxfs.c needs ksu hooks — checking A226B version structure"
-          curl -fsSL --retry 5 -o /tmp/a226b_selinuxfs.c "${BASE}/security/selinux/selinuxfs.c"
+          for i in 1 2 3 4 5; do
+            gh api "repos/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/contents/security/selinux/selinuxfs.c?ref=${A226B_REF}" --jq .content | base64 -d > /tmp/a226b_selinuxfs.c && break
+            echo "retry $i selinuxfs.c"; sleep 5
+          done
           # A226B selinuxfs is 4.14-based; our 6.6 differs. Extract only ksu_ functions.
           grep -n 'ksu_' /tmp/a226b_selinuxfs.c | head -5 || echo "no ksu_ in a226b selinuxfs — skip"
         fi
