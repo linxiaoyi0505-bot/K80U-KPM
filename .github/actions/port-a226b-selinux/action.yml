@@ -21,7 +21,10 @@ runs:
       run: |
         set -euo pipefail
         BASE="https://raw.githubusercontent.com/kazaf080726/SM-A226B-SukiSU-Ultra-Kernel/${A226B_REF}"
-        KSU_DIR="${KSRC}/common/drivers/kernelsu"
+        # SukiSU-Ultra is cloned at repo root and symlinked into common/drivers/kernelsu.
+        # Write to the REAL directory (not the symlink target) to avoid link-resolution issues.
+        KSU_DIR="${KSRC}/SukiSU-Ultra"
+        [ -d "$KSU_DIR" ] || KSU_DIR="${KSRC}/common/drivers/kernelsu"
         [ -d "$KSU_DIR" ] || { echo "::error::kernelsu dir not found at $KSU_DIR"; exit 1; }
 
         # Overlay feature/selinux_hide* onto the SukiSU tree
