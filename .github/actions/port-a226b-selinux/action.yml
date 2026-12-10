@@ -72,6 +72,8 @@ runs:
             echo "retry $i ksu_selinux_hide.h"; sleep 5
           done
           [ -s "${SS}/ksu_selinux_hide.h" ] || { echo "::error::ksu_selinux_hide.h fetch failed"; exit 1; }
+          # align with SukiSU 6.6 shim which redeclares this with __read_mostly
+          sed -i 's/^extern bool ksu_selinux_hide_enabled;/extern bool ksu_selinux_hide_enabled __read_mostly;/' "${SS}/ksu_selinux_hide.h"
         fi
 
         # services.c: append the KSU clean-policy engine block if not present
